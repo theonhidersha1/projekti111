@@ -1,0 +1,328 @@
+const initialStocks = [
+    { name: "Apple", symbol: "AAPL", price: 190 },
+    { name: "Tesla", symbol: "TSLA", price: 250 },
+    { name: "NVIDIA", symbol: "NVDA", price: 140 },
+    { name: "Amazon", symbol: "AMZN", price: 180 },
+    { name: "Google", symbol: "GOOGL", price: 170 }
+];
+
+let balance = 10000;
+let stocks = [];
+let selectedStock = 0;
+let chart;
+let candleSeries;
+
+// Generate simulated historical candles
+function generateCandles(startPrice) {
+    const candles = [];
+    let price = startPrice;
+    const now = Math.floor(Date.now() / 1000);
+
+    for (let i = 40; i > 0; i--) {
+        const open = price;
+        const change = (Math.random() - 0.48) * price * 0.008;
+        const close = Math.max(1, open + change);
+
+        candles.push({
+            time: now - i * 60,
+            open: open,
+            high: Math.max(open, close) + Math.random() * price * 0.003,
+            low: Math.max(0.01, Math.min(open, close) - Math.random() * price * 0.003),
+            close: close
+        });
+
+        price = close;
+    }
+
+    return candles;
+}
+
+// Load saved account
+function loadData() {
+    const saved = localStorage.getItem("tradexData");
+
+    if (saved) {
+        const data = JSON.parse(saved);
+        balance = data.balance;
+        stocks = data.stocks;
+    } else {
+        stocks = initialStocks.map(stock => ({
+            ...stock,
+            shares: 0,
+            avgCost: 0
+        }));
+    }
+
+    stocks.forEach(stock => {
+        stock.candles = generateCandles(stock.price);
+        stock.price = stock.candles[stock.candles.length - 1].close;
+    });
+}
+
+function saveData() {
+    const data = {
+        balance,
+        stocks: stocks.map(({ name, symbol, price, shares, avgCost }) => ({
+            name, symbol, price, shares, avgCost
+        }))
+    };
+
+    localStorage.setItem("tradexData", JSON.stringify(data));
+}
+
+function money(value) {
+    return "$" + value.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    });
+}
+
+// Calculate total account value
+function getPortfolioValue() {
+    return stocks.reduce(
+        (total, stock) => total + stock.shares * stock.price,
+        0
+    );
+}
+
+function render() {
+    document.getElementById("balance").textContent = money(balance);
+
+    const portfolioValue = getPortfolioValue();
+    const totalValue = balance + portfolioValue;
+    const profit = totalValue - 10000;
+
+    document.getElementById("portfolioValue").textContent =
+        money(totalValue);
+
+    const profitElement = document.getElementById("profit");
+    profitElement.textContent =
+        (profit >= 0 ? "+" : "") + money(profit);
+
+    profitElement.className = profit >= 0 ? "positive" : "negative";
+
+    document.getElementById("stocks").innerHTML = stocks.map(
+        (stock, index) => `
+        <div class="stock">
+            <div class="stock-info">
+                <strong>${stock.name} (${stock.symbol})</strong>
+                <p>${money(stock.price)}</p>
+            </div>
+
+            <div class="stock-actions">
+                <button class="open" onclick="openStock(${index})">Open</button>
+                <button class="buy" onclick="buyStock(${index})">Buy</button>
+                <button class="sell" onclick="sellStock(${index})">Sell</button>
+            </div>
+        </div>
+    `).join("");
+
+    const owned = stocks.filter(stock => stock.shares > 0);
+
+    document.getElementById("holdings").innerHTML =
+        owned.length
+        ? owned.map(stock => `
+            <div class="holding">
+                <div>
+                    <strong>${stock.symbol}</strong>
+                    <p>${stock.shares} shares · Average cost ${money(stock.avgCost)}</p>
+                </div>
+                <strong>${money(stock.shares * stock.price)}</strong>
+            </div>
+        `).join("")
+        : "<p>You don't own any stocks yet.</p>";
+}
+
+// Create candlestick chart
+function createChart() {
+    const container = document.getElementById("chart");
+
+    chart = LightweightCharts.createChart(container, {
+        width: container.clientWidth,
+        height: 350,
+        layout: {
+            background: { color: "#151b25" },
+            textColor: "#d1d4dc"
+        },
+        grid: {
+            vertLines: { color: "#222b38" },
+            horzLines: { color: "#222b38" }
+        },
+        rightPriceScale: {
+            borderColor: "#394454"
+        },
+        timeScale: {
+            borderColor: "#394454",
+            timeVisible: true,
+            secondsVisible: false
+        }
+    });
+
+    candleSeries = chart.addCandlestickSeries({
+        upColor: "#00e676",
+        downColor: "#ff5252",
+        borderUpColor: "#00e676",
+        borderDownColor: "#ff5252",
+        wickUpColor: "#00e676",
+        wickDownColor: "#ff5252"
+    });
+
+    showSelectedStock();
+
+    window.addEventListener("resize", () => {
+        chart.applyOptions({
+            width: container.clientWidth
+        });
+    });
+}
+
+function showSelectedStock() {
+    const stock = stocks[selectedStock];
+
+    document.getElementById("chartTitle").textContent =
+        `${stock.name} (${stock.symbol})`;
+
+    document.getElementById("chartPrice").textContent =
+        money(stock.price);
+
+    candleSeries.setData(stock.candles);
+    chart.timeScale().fitContent();
+}
+
+function openStock(index) {
+    selectedStock = index;
+
+    document.getElementById("stockSelector").value = index;
+
+    showSelectedStock();
+
+    document.getElementById("chart").scrollIntoView({
+        behavior: "smooth"
+    });
+}
+
+// Buy one share
+function buyStock(index) {
+    const stock = stocks[index];
+
+    if (balance < stock.price) {
+        alert("Not enough money!");
+        return;
+    }
+
+    const totalCost = stock.avgCost * stock.shares + stock.price;
+
+    stock.shares++;
+    stock.avgCost = totalCost / stock.shares;
+
+    balance -= stock.price;
+
+    saveData();
+    render();
+}
+
+// Sell one share
+function sellStock(index) {
+    const stock = stocks[index];
+
+    if (stock.shares <= 0) {
+        alert("You don't own this stock!");
+        return;
+    }
+
+    balance += stock.price;
+    stock.shares--;
+
+    if (stock.shares === 0) {
+        stock.avgCost = 0;
+    }
+
+    saveData();
+    render();
+}
+
+// Generate the next simulated candle
+function changePrices() {
+    const now = Math.floor(Date.now() / 1000);
+
+    stocks.forEach(stock => {
+        const previous = stock.candles[stock.candles.length - 1];
+
+        const open = previous.close;
+
+        // Simulated momentum and volatility
+        const momentum = (Math.random() - 0.49) * 0.012;
+        const change = open * momentum;
+
+        const close = Math.max(1, open + change);
+
+        const high = Math.max(open, close) +
+            Math.random() * open * 0.003;
+
+        const low = Math.max(0.01,
+            Math.min(open, close) - Math.random() * open * 0.003
+        );
+
+        const candle = {
+            time: Math.max(now, previous.time + 1),
+            open,
+            high,
+            low,
+            close
+        };
+
+        stock.candles.push(candle);
+
+        // Keep the latest 100 candles
+        if (stock.candles.length > 100) {
+            stock.candles.shift();
+        }
+
+        stock.price = close;
+    });
+
+    const selected = stocks[selectedStock];
+
+    candleSeries.update(
+        selected.candles[selected.candles.length - 1]
+    );
+
+    document.getElementById("chartPrice").textContent =
+        money(selected.price);
+
+    render();
+    saveData();
+}
+
+// Change selected stock from dropdown
+document.getElementById("stockSelector").addEventListener(
+    "change",
+    event => {
+        selectedStock = Number(event.target.value);
+        showSelectedStock();
+    }
+);
+
+// Reset account
+document.getElementById("resetBtn").addEventListener("click", () => {
+    if (!confirm("Are you sure you want to reset your account?")) {
+        return;
+    }
+
+    balance = 10000;
+
+    stocks.forEach(stock => {
+        stock.shares = 0;
+        stock.avgCost = 0;
+    });
+
+    saveData();
+    render();
+});
+
+// Start application
+loadData();
+createChart();
+render();
+
+setInterval(changePrices, 3000);
